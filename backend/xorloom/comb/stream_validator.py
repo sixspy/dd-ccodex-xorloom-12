@@ -1,4 +1,4 @@
-"""梳状流.validator — 十五类畸形迹象离线扫描。"""
+"""梳状流.validator — 十五类畸形迹象离线扫描（与 parser 同源判半齿）。"""
 
 from __future__ import annotations
 
@@ -6,7 +6,8 @@ import struct
 from dataclasses import dataclass, field
 
 from xorloom.comb.constants import COMB_MAGIC, HEADER_FIXED_WIDTH, MAX_BUFFER_BYTES, TOOTH_MAGIC
-from xorloom.comb.width import validate_block_width, WidthCursor
+from xorloom.comb.parser import classify_tail
+from xorloom.comb.width import WidthCursor, validate_block_width
 from xorloom.comb.xor_lane import diagnose_xor_lane, verify_record_parity
 from xorloom.spindle.version_gate import gate_header_version
 
@@ -78,19 +79,26 @@ def scan_tooth_overlap(buf: bytes, block_width: int, header_skip: int = HEADER_F
     return rep
 
 
+def _tail(buf: bytes, block_width: int) -> tuple[int, bytes]:
+    cursor = WidthCursor(offset=HEADER_FIXED_WIDTH, block_width=block_width, total_bytes=len(buf))
+    while cursor.can_read_record():
+        cursor.advance_one_record()
+    return cursor.offset, buf[cursor.offset :]
+
+
 def scan_half_stitch(buf: bytes, block_width: int) -> StreamReport:
     rep = StreamReport()
-    if len(buf) % block_width != HEADER_FIXED_WIDTH % block_width:
-        if (len(buf) - HEADER_FIXED_WIDTH) % block_width != 0:
-            rep.add("half_stitch", len(buf) - 1, "tail partial record")
+    off, tail = _tail(buf, block_width)
+    if tail and classify_tail(tail, block_width) is not None:
+        rep.add("half_stitch", off, "tail partial record")
     return rep
 
 
 def scan_xor_truncated(buf: bytes, block_width: int) -> StreamReport:
     rep = StreamReport()
-    tail = (len(buf) - HEADER_FIXED_WIDTH) % block_width
-    if 0 < tail < block_width:
-        rep.add("xor_truncated", len(buf) - tail, f"partial={tail}")
+    off, tail = _tail(buf, block_width)
+    if tail and classify_tail(tail, block_width) is not None:
+        rep.add("xor_truncated", off, f"partial={len(tail)}")
     return rep
 
 
@@ -106,11 +114,9 @@ def scan_endian_width(buf: bytes) -> StreamReport:
 
 def scan_trailing_garbage(buf: bytes, block_width: int) -> StreamReport:
     rep = StreamReport()
-    cursor = WidthCursor(offset=HEADER_FIXED_WIDTH, block_width=block_width, total_bytes=len(buf))
-    while cursor.can_read_record():
-        cursor.advance_one_record()
-    if cursor.offset < len(buf):
-        rep.add("trailing_garbage", cursor.offset, f"len={len(buf) - cursor.offset}")
+    off, tail = _tail(buf, block_width)
+    if tail and classify_tail(tail, block_width) is None:
+        rep.add("trailing_garbage", off, f"len={len(tail)}")
     return rep
 
 
@@ -152,10 +158,16 @@ def scan_padding_lie(buf: bytes, block_width: int) -> StreamReport:
 
 
 def scan_boundary_break(buf: bytes, block_width: int) -> StreamReport:
+    """与 parser.classify_tail 同源：TOTH 前缀短尾才算半齿。"""
     rep = StreamReport()
-    body = len(buf) - HEADER_FIXED_WIDTH
-    if body > 0 and body % block_width != 0:
-        rep.add("boundary_break", HEADER_FIXED_WIDTH + body, "partial tooth body")
+    off, tail = _tail(buf, block_width)
+    half = classify_tail(tail, block_width)
+    if half is not None:
+        rep.add(
+            "boundary_break",
+            off,
+            f"half_tooth seen={half.seen_bytes} expected={half.expected_bytes}",
+        )
     return rep
 
 

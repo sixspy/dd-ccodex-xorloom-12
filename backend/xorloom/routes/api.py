@@ -8,11 +8,13 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
 
 from xorloom import auth
+from xorloom.comb.parser import parse_comb_buffer
 from xorloom.cut_registry import list_cuts
 from xorloom.heatperf import thermal_service
 from xorloom.loom import buffer_lock, feed_service, weave_log
 from xorloom.scrap import box_service, reason_catalog
 from xorloom.spindle import formal_book, trace_service, version_gate
+from xorloom.spindle.trace_service import hex_to_bytes, stream_digest
 
 router = APIRouter()
 
@@ -71,6 +73,11 @@ def trace_one(trace_id: int, user=Depends(require_user)) -> dict[str, Any]:
     return row
 
 
+@router.get("/api/spindle/formal/count")
+def formal_count(user=Depends(require_user)) -> dict[str, Any]:
+    return {"count": formal_book.formal_row_count()}
+
+
 class FormalBody(BaseModel):
     trace_id: int
     book_no: str
@@ -85,6 +92,62 @@ def formal_propose(body: FormalBody, user=Depends(require_user)) -> dict[str, An
 @router.get("/api/spindle/formal")
 def formal_list(user=Depends(require_user)) -> list[dict[str, Any]]:
     return formal_book.list_formal_books()
+
+
+class AlignBody(BaseModel):
+    digest: str
+    book_no: str
+    version: int = 2
+    tail_hex: str | None = Field(default=None, description="接在原始投喂之后的补全字节")
+    completed_hex: str | None = Field(default=None, description="以原始字节为前缀的完整流")
+
+
+@router.post("/api/spindle/boundary/align")
+def boundary_align(body: AlignBody, user=Depends(require_user)) -> dict[str, Any]:
+    return formal_book.commit_boundary_aligned(
+        body.digest, body.book_no, body.version, body.tail_hex, body.completed_hex
+    )
+
+
+class ReplayBody(BaseModel):
+    raw_hex: str
+    rounds: int = Field(default=1, ge=1, le=50)
+
+
+@router.post("/api/spindle/boundary/replay")
+def boundary_replay(body: ReplayBody, user=Depends(require_user)) -> dict[str, Any]:
+    """边界切断重放：结果只由字节决定（无状态、无时钟）；轮数仅用于压延迟。
+
+    无论重放多少次，half_tooth 都保持缺席齿名、不可入册，功能上不产生正式行。
+    """
+    raw = hex_to_bytes(body.raw_hex)
+    results: list[dict[str, Any]] = []
+    for _ in range(body.rounds):
+        results.append(trace_service.outcome_summary(0, parse_comb_buffer(raw)))
+    last = results[-1]
+    # 稳定性自检：多轮结果的 bookable / half_tooth / scrap 必须逐轮一致。
+    stable = all(
+        (
+            r["bookable"] == last["bookable"]
+            and r["half_tooth_present"] == last["half_tooth_present"]
+            and r["scrap_reasons"] == last["scrap_reasons"]
+        )
+        for r in results
+    )
+    return {
+        "digest": stream_digest(raw),
+        "bytes": len(raw),
+        "rounds": body.rounds,
+        "stable": stable,
+        "half_tooth": last["half_tooth"],
+        "half_tooth_present": last["half_tooth_present"],
+        "bookable": last["bookable"],
+        "scrap_reasons": last["scrap_reasons"],
+        "boundary": last["boundary"],
+        "teeth": last["teeth"],
+        "tooth_count": last["tooth_count"],
+        "formal_mutated": False,
+    }
 
 
 @router.get("/api/scrap/box")
@@ -145,3 +208,21 @@ def loom_sessions(user=Depends(require_user)) -> list[dict[str, Any]]:
 @router.get("/api/loom/weave-logs")
 def weave_logs(user=Depends(require_user), loom_id: int | None = None) -> list[dict[str, Any]]:
     return weave_log.list_logs(loom_id=loom_id)
+
+
+@router.get("/api/dev/sample")
+def dev_sample(kind: str = "boundary") -> dict[str, Any]:
+    """无鉴权样例流 — 仅供演示页「载入断齿边界样例」按钮（不写库、不读库）。"""
+    from xorloom.comb.parser import build_header_bytes, build_tooth_record
+
+    bw = 48
+    header = build_header_bytes(2, bw, 9011)
+    t1 = build_tooth_record(bw, 1, 3, b"G01X12.5")
+    t2 = build_tooth_record(bw, 2, 4, b"G02Y8.0")
+    if kind == "clean":
+        return {"kind": kind, "hex": (header + t1 + t2).hex()}
+    if kind == "halves":
+        half = len(t2) // 2
+        return {"kind": kind, "hex": (header + t1 + t2[:half]).hex(), "tail_hex": t2[half:].hex()}
+    half = len(t2) // 2
+    return {"kind": "boundary", "hex": (header + t1 + t2[:half]).hex(), "tail_hex": t2[half:].hex()}

@@ -1,4 +1,8 @@
-"""主线：定长梳状块 + 异或校验带解析。"""
+"""主线：定长梳状块 + 异或校验带解析。
+
+断在齿边界的半齿绝不生成 ToothRecord（无齿名、不进入 teeth 列表），
+只以 HalfTooth 边界事实 + boundary_break 废因暴露；入册闸据此拒绝。
+"""
 
 from __future__ import annotations
 
@@ -14,6 +18,12 @@ from xorloom.comb.constants import (
 )
 from xorloom.comb.width import WidthCursor, read_block_width_be, validate_block_width
 from xorloom.comb.xor_lane import diagnose_xor_lane, verify_record_parity
+
+BOUNDARY_CLEAN = "clean"
+BOUNDARY_HALF_TOOTH = "half_tooth"
+BOUNDARY_TRAILING_GARBAGE = "trailing_garbage"
+BOUNDARY_INVALID_HEADER = "invalid_header"
+BOUNDARY_ALIGNED = "aligned"
 
 
 @dataclass(slots=True)
@@ -36,6 +46,24 @@ class ToothRecord:
 
 
 @dataclass(slots=True)
+class HalfTooth:
+    """断裂在齿边界处的半齿 —— 只记录字节事实，不给齿名。
+
+    tooth_no / cut_seq 字段即使可读也不外露：半齿不该有名字。
+    """
+
+    offset: int
+    seen_bytes: int
+    expected_bytes: int
+    head_hex_preview: str
+    magic_ok: bool = True
+
+    @property
+    def missing_bytes(self) -> int:
+        return max(0, self.expected_bytes - self.seen_bytes)
+
+
+@dataclass(slots=True)
 class ParseOutcome:
     ok: bool
     header: CombHeader | None = None
@@ -43,6 +71,12 @@ class ParseOutcome:
     scrap_reasons: list[str] = field(default_factory=list)
     trailing_garbage: bytes = b""
     messages: list[str] = field(default_factory=list)
+    half_tooth: HalfTooth | None = None
+    boundary_status: str = BOUNDARY_CLEAN
+
+    @property
+    def has_half_tooth(self) -> bool:
+        return self.half_tooth is not None
 
 
 def parse_comb_header(buf: bytes, endian: str = "big") -> tuple[CombHeader | None, str | None]:
@@ -85,12 +119,36 @@ def parse_tooth_record(record: bytes, block_width: int, index: int, offset: int)
     )
 
 
+def looks_like_tooth_prefix(tail: bytes) -> bool:
+    """尾段是否是截断的 TOTH 记录（哪怕只留下 'T' / 'TO' 等前缀）。"""
+    if not tail:
+        return False
+    head = tail[: len(TOOTH_MAGIC)]
+    return TOOTH_MAGIC.startswith(head)
+
+
+def classify_tail(tail: bytes, block_width: int) -> HalfTooth | None:
+    """尾段不足一条记录且带 TOTH 前缀 → 半齿；否则是尾随垃圾。"""
+    if not tail or len(tail) >= block_width:
+        return None
+    if not looks_like_tooth_prefix(tail):
+        return None
+    return HalfTooth(
+        offset=0,
+        seen_bytes=len(tail),
+        expected_bytes=block_width,
+        head_hex_preview=tail[:16].hex(),
+        magic_ok=True,
+    )
+
+
 def parse_comb_buffer(buf: bytes, endian: str = "big") -> ParseOutcome:
     out = ParseOutcome(ok=False)
     header, err = parse_comb_header(buf, endian=endian)
     if err:
         out.scrap_reasons.append(err)
         out.messages.append(f"header_error:{err}")
+        out.boundary_status = BOUNDARY_INVALID_HEADER
         return out
     assert header is not None
     out.header = header
@@ -118,11 +176,26 @@ def parse_comb_buffer(buf: bytes, endian: str = "big") -> ParseOutcome:
         out.teeth.append(tooth)
         cursor.advance_one_record()
         idx += 1
+
     tail_start = cursor.offset
-    if tail_start < len(buf):
-        out.trailing_garbage = buf[tail_start:]
-        if out.trailing_garbage:
+    tail = buf[tail_start:]
+    if tail:
+        half = classify_tail(tail, header.block_width)
+        if half is not None:
+            half.offset = tail_start
+            out.half_tooth = half
+            out.boundary_status = BOUNDARY_HALF_TOOTH
+            out.scrap_reasons.append("boundary_break")
+            out.messages.append(
+                f"half_tooth_at:{tail_start}:seen={half.seen_bytes}:expected={half.expected_bytes}"
+            )
+        else:
+            out.trailing_garbage = tail
+            out.boundary_status = BOUNDARY_TRAILING_GARBAGE
             out.scrap_reasons.append("trailing_garbage")
+    else:
+        out.boundary_status = BOUNDARY_CLEAN
+
     out.ok = len(out.scrap_reasons) == 0 and len(out.teeth) > 0
     return out
 

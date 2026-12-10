@@ -1,4 +1,4 @@
-"""切削迹统计 — 供正式册与预览页摘要。"""
+"""切削迹统计 — 供正式册与预览页摘要（半齿 = 不具名边界事实）。"""
 
 from __future__ import annotations
 
@@ -17,6 +17,8 @@ def summarize_trace_row(summary: dict[str, Any]) -> dict[str, Any]:
         "parity_bad": parity_bad,
         "spindle_id": (summary.get("header") or {}).get("spindle_id"),
         "parse_ok": summary.get("parse_ok"),
+        "half_tooth_present": bool(summary.get("half_tooth_present")),
+        "bookable": bool(summary.get("bookable")),
         "scrap_reasons": summary.get("scrap_reasons") or [],
     }
 

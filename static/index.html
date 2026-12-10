@@ -4,30 +4,38 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Xorloom 数控主轴黑匣</title>
-  <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+  <script src="/assets/vendor/vue.global.prod.js"></script>
   <style>
     :root { --bg:#0f1419; --card:#1a2332; --accent:#3dd6c3; --text:#e7eef7; --muted:#8aa0b6; }
     * { box-sizing: border-box; }
     body { margin:0; font-family: "Segoe UI", "PingFang SC", sans-serif; background: var(--bg); color: var(--text); }
     header { padding: 1rem 1.5rem; border-bottom: 1px solid #2a3545; display:flex; align-items:center; justify-content:space-between; }
     header h1 { font-size:1.1rem; margin:0; font-weight:600; }
-  nav { display:flex; gap:.5rem; flex-wrap:wrap; }
+    nav { display:flex; gap:.5rem; flex-wrap:wrap; }
     nav button { background:#243044; color:var(--text); border:1px solid #334155; padding:.45rem .8rem; border-radius:6px; cursor:pointer; }
     nav button.active { border-color: var(--accent); color: var(--accent); }
-    main { padding: 1.25rem 1.5rem; max-width: 1100px; margin: 0 auto; }
+    main { padding: 1.25rem 1.5rem; max-width: 1200px; margin: 0 auto; }
     .card { background: var(--card); border-radius: 10px; padding: 1rem 1.2rem; margin-bottom: 1rem; border: 1px solid #2d3a4d; }
     label { display:block; font-size:.85rem; color:var(--muted); margin-bottom:.35rem; }
-    input, textarea { width:100%; background:#111827; border:1px solid #374151; color:var(--text); padding:.55rem; border-radius:6px; }
-    textarea { min-height: 100px; font-family: ui-monospace, monospace; }
+    input, textarea, select { width:100%; background:#111827; border:1px solid #374151; color:var(--text); padding:.55rem; border-radius:6px; }
+    textarea { min-height: 96px; font-family: ui-monospace, monospace; }
     .row { display:grid; grid-template-columns: 1fr 1fr; gap:1rem; }
-    @media (max-width:800px) { .row { grid-template-columns: 1fr; } }
+    .row3 { display:grid; grid-template-columns: 1fr 1fr 1fr; gap:1rem; }
+    @media (max-width:800px) { .row, .row3 { grid-template-columns: 1fr; } }
     .btn { background: var(--accent); color:#042f2e; border:none; padding:.55rem 1rem; border-radius:6px; font-weight:600; cursor:pointer; }
     .btn:disabled { opacity:.5; cursor:not-allowed; }
+    .btn.ghost { background:#243044; color:var(--text); border:1px solid #334155; }
     table { width:100%; border-collapse: collapse; font-size:.9rem; }
-    th, td { text-align:left; padding:.45rem .35rem; border-bottom: 1px solid #2d3a4d; }
+    th, td { text-align:left; padding:.45rem .35rem; border-bottom: 1px solid #2d3a4d; vertical-align: top; }
     .tag { display:inline-block; padding:.15rem .45rem; border-radius:4px; background:#243044; font-size:.75rem; }
+    .tag.bad { background:#3b1f24; color:#f87171; }
+    .tag.draft { background:#3a3418; color:#facc15; }
+    .tag.ok { background:#173a2c; color:#4ade80; }
     .err { color:#f87171; font-size:.85rem; }
     .ok { color:#4ade80; }
+    .muted { color:var(--muted); font-size:.85rem; }
+    pre { font-size:.75rem; overflow:auto; max-height:320px; background:#0b1016; padding:.75rem; border-radius:8px; }
+    .banner { border-left:3px solid #facc15; padding:.5rem .8rem; background:#1d2433; margin-bottom:.8rem; font-size:.85rem; }
   </style>
 </head>
 <body>
@@ -41,7 +49,7 @@
   <main>
     <section v-if="!token" class="card">
       <h2>登录</h2>
-      <p style="color:var(--muted);font-size:.9rem;">默认织工账号 loom01 / loom01</p>
+      <p class="muted">默认织工账号 loom01 / loom01</p>
       <div class="row">
         <div><label>账号</label><input v-model="loginForm.username" /></div>
         <div><label>口令</label><input type="password" v-model="loginForm.password" /></div>
@@ -52,58 +60,110 @@
 
     <section v-if="token && page==='feed'" class="card">
       <h2>梳状块投喂</h2>
+      <p class="muted">断在齿边界的半齿不会得到齿名；它只以字节事实落进废块匣草稿。</p>
       <label>投喂标签</label>
-      <input v-model="feed.label" placeholder="例：班次要闻切块" />
+      <input v-model="feed.label" placeholder="例：LOOM-EDGE-2 断齿边界" />
       <label style="margin-top:.8rem">十六进制 COMB 流</label>
       <textarea v-model="feed.hex" placeholder="434F4D42..."></textarea>
-      <button class="btn" style="margin-top:.8rem" :disabled="loading" @click="submitFeed">投喂并解析</button>
-      <pre v-if="feedResult" style="margin-top:1rem;font-size:.8rem;overflow:auto;">{{ pretty(feedResult) }}</pre>
+      <div class="row" style="margin-top:.8rem">
+        <div>
+          <button class="btn" :disabled="loading" @click="submitFeed">投喂并解析</button>
+          <button class="btn ghost" style="margin-left:.5rem" @click="loadSampleBreak">载入断齿边界样例</button>
+        </div>
+        <div class="muted" v-if="feedResult">
+          <div>解析：<span :class="feedResult.parse_ok ? 'ok' : 'err'">{{ feedResult.parse_ok ? '通过' : '废' }}</span></div>
+          <div>废因：{{ feedResult.scrap_reasons.join(' / ') || '无' }}</div>
+          <div>半齿：{{ feedResult.half_tooth_present ? '有（不具名）' : '无' }}</div>
+        </div>
+      </div>
+      <pre v-if="feedResult">{{ pretty(feedResult) }}</pre>
     </section>
 
     <section v-if="token && page==='trace'" class="card">
       <h2>切削迹预览</h2>
+      <div class="banner">半齿在预览里只显示「断在齿边界」的字节事实：没有齿号、没有齿名，也不计整齿。</div>
       <button class="btn" @click="loadTraces">刷新迹列表</button>
       <table v-if="traces.length" style="margin-top:1rem">
-        <thead><tr><th>ID</th><th>主轴</th><th>齿数</th><th>预览</th><th>时间</th></tr></thead>
+        <thead><tr><th>ID</th><th>主轴</th><th>完整齿数</th><th>半齿</th><th>预览</th><th>可入册</th><th>时间</th></tr></thead>
         <tbody>
           <tr v-for="t in traces" :key="t.id" @click="selectTrace(t)" style="cursor:pointer">
             <td>{{ t.id }}</td>
             <td>{{ t.spindle_id }}</td>
             <td>{{ t.tooth_count }}</td>
+            <td><span v-if="t.half_tooth" class="tag bad">断在齿边界·不具名</span><span v-else class="muted">—</span></td>
             <td :class="t.preview_ok ? 'ok' : 'err'">{{ t.preview_ok ? '通过' : '废' }}</td>
-            <td>{{ t.created_at }}</td>
+            <td :class="t.bookable ? 'ok' : 'err'">{{ t.bookable ? '是' : '否' }}</td>
+            <td class="muted">{{ t.created_at }}</td>
           </tr>
         </tbody>
       </table>
-      <pre v-if="activeTrace" style="margin-top:1rem;font-size:.75rem;overflow:auto;max-height:320px;">{{ pretty(activeTrace) }}</pre>
+      <div v-if="activeTrace" style="margin-top:1rem">
+        <div v-if="activeTrace.summary.half_tooth">
+          <div class="banner">
+            半齿：起点 {{ activeTrace.summary.half_tooth.offset }} 字节，已收 {{ activeTrace.summary.half_tooth.seen_bytes }}/{{ activeTrace.summary.half_tooth.expected_bytes }} 字节；
+            缺 {{ activeTrace.summary.half_tooth.missing_bytes }} 字节。齿名：<strong>缺席</strong>。
+          </div>
+          <div class="muted">完整齿：{{ activeTrace.summary.teeth.map(t => t.tooth_label).join('、') || '无' }}</div>
+        </div>
+        <pre>{{ pretty(activeTrace) }}</pre>
+      </div>
     </section>
 
     <section v-if="token && page==='formal'" class="card">
       <h2>正式切削册</h2>
-      <div class="row">
+      <div class="banner">断在齿边界的半齿永不入册；同一半齿由两台织机提交只留一行。</div>
+      <div class="muted">当前正式行数：<strong>{{ formalCount }}</strong></div>
+      <div class="row" style="margin-top:.8rem">
         <div><label>迹 ID</label><input v-model.number="formal.trace_id" type="number" /></div>
         <div><label>册号</label><input v-model="formal.book_no" /></div>
       </div>
-      <button class="btn" style="margin-top:.8rem" @click="proposeFormal">提案入册（草稿）</button>
+      <div class="row" style="margin-top:.8rem">
+        <div>
+          <label>乙路径：对齐补全字节（十六进制，接在原始投喂之后）</label>
+          <input v-model="formal.tail_hex" placeholder="补全半齿剩余字节" />
+        </div>
+        <div style="align-self:end">
+          <button class="btn ghost" @click="alignBoundary">边界对齐后一次入账</button>
+        </div>
+      </div>
+      <button class="btn" style="margin-top:.8rem" @click="proposeFormal">提案入册（完整齿）</button>
+      <p class="err" v-if="formalError">{{ formalError }}</p>
+      <p class="ok" v-if="formalMessage">{{ formalMessage }}</p>
       <table v-if="formals.length" style="margin-top:1rem">
-        <thead><tr><th>ID</th><th>册号</th><th>版本</th><th>状态</th></tr></thead>
+        <thead><tr><th>ID</th><th>册号</th><th>版本</th><th>状态</th><th>迹</th></tr></thead>
         <tbody>
-          <tr v-for="f in formals" :key="f.id"><td>{{ f.id }}</td><td>{{ f.book_no }}</td><td>{{ f.version }}</td><td>{{ f.status }}</td></tr>
+          <tr v-for="f in formals" :key="f.id"><td>{{ f.id }}</td><td>{{ f.book_no }}</td><td>{{ f.version }}</td><td>{{ f.status }}</td><td>{{ f.trace_id }}</td></tr>
         </tbody>
       </table>
     </section>
 
     <section v-if="token && page==='scrap'" class="card">
       <h2>废块匣</h2>
+      <div class="banner">半齿只许以草稿躺在废块匣；边界对齐确认前正式册零增。</div>
       <button class="btn" @click="loadScrap">刷新</button>
+      <div class="row" style="margin-top:.8rem">
+        <div><label>对齐用的半齿草稿（废块匣 ID）</label><input v-model.number="alignDraftId" type="number" /></div>
+        <div><label>对齐补全字节（十六进制）</label><input v-model="alignTailHex" /></div>
+      </div>
+      <button class="btn ghost" style="margin-top:.8rem" @click="alignSelectedDraft">确认边界对齐并一次入账</button>
+      <p class="err" v-if="scrapError">{{ scrapError }}</p>
+      <p class="ok" v-if="scrapMessage">{{ scrapMessage }}</p>
       <table v-if="scrap.length" style="margin-top:1rem">
-        <thead><tr><th>ID</th><th>原因</th><th>说明</th><th>时间</th></tr></thead>
+        <thead><tr><th>ID</th><th>原因</th><th>状态</th><th>半齿字节</th><th>说明</th><th>时间</th></tr></thead>
         <tbody>
           <tr v-for="s in scrap" :key="s.id">
             <td>{{ s.id }}</td>
-            <td><span class="tag">{{ s.reason_label || s.reason_code }}</span></td>
-            <td>{{ s.detail }}</td>
-            <td>{{ s.boxed_at }}</td>
+            <td><span class="tag" :class="s.half_tooth ? 'bad' : ''">{{ s.reason_label || s.reason_code }}</span></td>
+            <td>
+              <span v-if="s.half_tooth" class="tag" :class="s.status==='aligned' ? 'ok' : 'draft'">{{ s.status==='aligned' ? '已对齐' : '草稿' }}</span>
+              <span v-else class="muted">—</span>
+            </td>
+            <td class="muted">
+              <span v-if="s.half_tooth && s.seen_bytes != null">{{ s.seen_bytes }}/{{ s.expected_bytes }} 字节（缺 {{ s.missing_bytes }}）</span>
+              <span v-else>—</span>
+            </td>
+            <td class="muted">{{ s.half_tooth ? '断在齿边界·不具名' : s.detail }}</td>
+            <td class="muted">{{ s.boxed_at }}</td>
           </tr>
         </tbody>
       </table>
@@ -111,16 +171,27 @@
 
     <section v-if="token && page==='heat'" class="card">
       <h2>温升内存板</h2>
-      <button class="btn" @click="loadHeat">刷新采样</button>
+      <div class="banner">采样里带半齿时，即使内存低于阈值也不许齐套绿。</div>
+      <div class="row">
+        <div><label>织机 ID</label><input v-model.number="heatForm.loom_id" type="number" /></div>
+        <div><label>内存 KB</label><input v-model.number="heatForm.mem_kb" type="number" /></div>
+      </div>
+      <div class="row" style="margin-top:.8rem">
+        <div><label>阈值 KB</label><input v-model.number="heatForm.threshold_kb" type="number" /></div>
+        <div><label>采样分段（十六进制，逗号分隔）</label><input v-model="heatForm.chunk_hex" /></div>
+      </div>
+      <button class="btn" style="margin-top:.8rem" @click="submitHeat">采样</button>
+      <button class="btn ghost" style="margin-left:.5rem" @click="loadHeat">刷新采样</button>
       <table v-if="heat.length" style="margin-top:1rem">
-        <thead><tr><th>织机</th><th>内存KB</th><th>阈</th><th>齐套绿</th><th>XOR摘要</th></tr></thead>
+        <thead><tr><th>织机</th><th>内存KB</th><th>阈</th><th>半齿</th><th>齐套绿</th><th>XOR摘要</th></tr></thead>
         <tbody>
           <tr v-for="h in heat" :key="h.id">
             <td>{{ h.loom_id }}</td>
             <td>{{ h.mem_kb }}</td>
             <td>{{ h.threshold_kb }}</td>
+            <td><span v-if="h.half_tooth" class="tag bad">有</span><span v-else class="muted">无</span></td>
             <td :class="h.kit_green ? 'ok' : 'err'">{{ h.kit_green ? '绿' : '红' }}</td>
-            <td style="font-family:monospace;font-size:.75rem">{{ h.xor_digest_hex.slice(0,24) }}…</td>
+            <td style="font-family:monospace;font-size:.75rem">{{ (h.xor_digest_hex || '').slice(0,24) }}…</td>
           </tr>
         </tbody>
       </table>
@@ -148,11 +219,18 @@ createApp({
       traces: [],
       activeTrace: null,
       formals: [],
-      formal: { trace_id: 1, book_no: 'FC-001', version: 2 },
+      formalCount: 0,
+      formal: { trace_id: 1, book_no: 'FC-001', version: 2, tail_hex: '' },
+      formalError: '',
+      formalMessage: '',
       scrap: [],
+      alignDraftId: null,
+      alignTailHex: '',
+      scrapError: '',
+      scrapMessage: '',
       heat: [],
+      heatForm: { loom_id: 2, mem_kb: 600, threshold_kb: 1024, chunk_hex: '' },
       loading: false,
-      helpNotes: '工艺贴士0: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士1: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士2: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士3: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士4: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士5: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士6: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士7: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士8: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士9: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士10: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士11: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士12: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士13: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士14: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士15: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士16: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士17: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士18: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士19: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士20: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士21: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士22: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士23: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士24: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士25: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士26: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士27: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士28: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士29: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士30: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士31: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士32: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士33: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士34: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士35: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士36: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士37: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士38: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士39: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士40: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士41: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士42: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士43: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士44: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士45: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士46: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士47: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士48: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士49: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士50: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士51: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士52: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士53: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士54: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士55: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士56: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士57: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士58: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士59: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士60: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士61: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士62: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士63: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士64: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士65: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士66: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士67: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士68: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士69: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士70: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士71: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士72: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士73: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士74: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士75: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士76: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士77: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士78: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士79: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士80: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士81: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士82: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士83: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士84: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士85: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士86: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士87: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士88: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士89: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士90: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士91: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士92: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士93: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士94: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士95: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士96: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士97: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士98: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士99: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士100: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士101: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士102: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士103: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士104: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士105: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士106: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士107: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士108: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士109: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士110: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士111: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士112: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士113: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士114: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士115: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士116: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士117: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士118: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。\\n工艺贴士119: 定长梳状块禁止混入 SLIP/COBS 填充符；异或校验带只驻留在每条记录末字节。'
     };
   },
   mounted() {
@@ -174,8 +252,20 @@ createApp({
       this.loading = true;
       const r = await fetch('/api/loom/feed', { method:'POST', headers: this.headers(), body: JSON.stringify({ label: this.feed.label || '未命名', raw_hex: this.feed.hex }) });
       this.feedResult = await r.json();
+      if (this.feedResult && this.feedResult.trace && this.feedResult.trace.ok) {
+        this.formal.trace_id = this.feedResult.trace.summary.trace_id;
+      }
       this.loading = false;
-      await this.loadTraces();
+      await Promise.all([this.loadTraces(), this.loadScrap()]);
+    },
+    async loadSampleBreak() {
+      const r = await fetch('/api/dev/sample?kind=boundary');
+      const j = await r.json().catch(() => null);
+      if (j && j.hex) {
+        this.feed.hex = j.hex;
+        this.formal.tail_hex = j.tail_hex || '';
+        if (!this.feed.label) this.feed.label = 'LOOM-EDGE-2 断齿边界';
+      }
     },
     async loadTraces() {
       const r = await fetch('/api/spindle/traces', { headers: this.headers() });
@@ -183,16 +273,51 @@ createApp({
     },
     selectTrace(t) { this.activeTrace = t; },
     async proposeFormal() {
-      await fetch('/api/spindle/formal/propose', { method:'POST', headers: this.headers(), body: JSON.stringify(this.formal) });
+      this.formalError = ''; this.formalMessage = '';
+      const r = await fetch('/api/spindle/formal/propose', { method:'POST', headers: this.headers(), body: JSON.stringify({ trace_id: this.formal.trace_id, book_no: this.formal.book_no, version: this.formal.version }) });
+      const j = await r.json();
+      if (!j.ok) this.formalError = j.error || '未入册';
+      else this.formalMessage = (j.idempotent ? '已存在，未追加新行' : '入册成功') + `（正式行 ${j.formal_id ?? ''}）`;
+      await this.loadFormals();
+    },
+    async alignBoundary() {
+      this.formalError = ''; this.formalMessage = '';
+      const digest = this.feedResult && this.feedResult.digest ? this.feedResult.digest : '';
+      if (!digest) { this.formalError = '请先投喂断齿边界流，取得 digest'; return; }
+      const r = await fetch('/api/spindle/boundary/align', { method:'POST', headers: this.headers(), body: JSON.stringify({ digest, book_no: this.formal.book_no, version: this.formal.version, tail_hex: this.formal.tail_hex || null }) });
+      const j = await r.json();
+      if (!j.ok) this.formalError = j.error || '对齐未确认';
+      else this.formalMessage = `对齐后入账 ${j.tooth_count ?? ''} 个完整齿；半齿未晋升`;
       await this.loadFormals();
     },
     async loadFormals() {
       const r = await fetch('/api/spindle/formal', { headers: this.headers() });
       this.formals = await r.json();
+      const c = await fetch('/api/spindle/formal/count', { headers: this.headers() });
+      this.formalCount = (await c.json()).count;
     },
     async loadScrap() {
       const r = await fetch('/api/scrap/box', { headers: this.headers() });
       this.scrap = await r.json();
+      const firstDraft = this.scrap.find(s => s.half_tooth && s.status === 'draft');
+      if (firstDraft && !this.alignDraftId) this.alignDraftId = firstDraft.id;
+    },
+    async alignSelectedDraft() {
+      this.scrapError = ''; this.scrapMessage = '';
+      const draft = this.scrap.find(s => s.id === this.alignDraftId);
+      if (!draft) { this.scrapError = '请选择一个半齿草稿'; return; }
+      if (!this.alignTailHex) { this.scrapError = '请填入对齐补全字节'; return; }
+      const r = await fetch('/api/spindle/boundary/align', { method:'POST', headers: this.headers(), body: JSON.stringify({ digest: draft.digest, book_no: this.formal.book_no, version: this.formal.version, tail_hex: this.alignTailHex }) });
+      const j = await r.json();
+      if (!j.ok) this.scrapError = j.error || '对齐未确认';
+      else this.scrapMessage = `对齐后一次入账 ${j.tooth_count ?? ''} 个完整齿；半齿未晋升`;
+      await Promise.all([this.loadFormals(), this.loadScrap()]);
+    },
+    async submitHeat() {
+      const chunks = this.heatForm.chunk_hex ? this.heatForm.chunk_hex.split(',').map(s => s.trim()).filter(Boolean) : [];
+      const r = await fetch('/api/heat/sample', { method:'POST', headers: this.headers(), body: JSON.stringify({ loom_id: this.heatForm.loom_id, mem_kb: this.heatForm.mem_kb, threshold_kb: this.heatForm.threshold_kb, chunk_hex: chunks }) });
+      await r.json();
+      await this.loadHeat();
     },
     async loadHeat() {
       const r = await fetch('/api/heat/board', { headers: this.headers() });
